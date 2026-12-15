@@ -13,3 +13,4 @@ check_*.py
 check_members
 gap_*.csv
 Williams Test
+keep_alive_failure.png
