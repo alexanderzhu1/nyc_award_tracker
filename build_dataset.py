@@ -105,10 +105,26 @@ AREA_BY_CATEGORY = {
 # The Open Data roster leaves district blank for a few members.
 # Legistar person id -> district.
 DISTRICT_OVERRIDES = {
-    "7748": 43,   # Justin L. Brannan
     "7805": 9,    # Kristin Richardson Jordan
     "7807": 13,   # Marjorie Velazquez
     "7830": 47,   # Ari Kagan
+}
+# Members whose district changed with the 2023 redistricting: roster office id -> district.
+OFFICE_DISTRICT_OVERRIDES = {
+    "3789": 43,   # Justin L. Brannan, 2018-2021
+    "4480": 43,   # Justin L. Brannan, 2022-2023
+    "5218": 47,   # Justin L. Brannan, 2024-2025 (moved to District 47)
+}
+# (fiscal year, name as printed) -> (member, district), where the roster can't decide.
+NAME_OVERRIDES = {
+    # Two "Diaz" members were seated on July 1, 2021. Darma V. Diaz (District 37) is printed with
+    # her first name; plain "Diaz" is Ruben Diaz Sr., and District 18 has no other awards that year.
+    (2022, "diaz"): ("Ruben Diaz, Sr.", 18),
+    # Carl Wilson succeeded Erik Bottcher in District 3 in 2026 and is not in the Open Data roster
+    # yet. His FY2027 awards are printed "Council District 3".
+    (2027, "wilson"): ("Carl Wilson", 3),
+    # Misspelled in the FY2022 PDF.
+    (2022, "rodrigiez"): ("Ydanis A. Rodriguez", 10),
 }
 
 AGENCY_ALIASES = {"DOHMH": "DHMH", "HRA": "DSS/HRA", "HRA/DSS": "DSS/HRA", "DSBS": "SBS", "NYPL-R": "NYPL"}
@@ -238,7 +254,29 @@ def load_early_years():
         "purpose": app["purpose"],
         "source": "BetaNYC appendix recovered from Council disclosure",
     })
-    return pd.concat([body_df, app_df], ignore_index=True)
+
+    # Awards the old parser merged into a neighbouring row (DATA-ANOMALIES §20), recovered by
+    # BetaNYC and confirmed against the Council's disclosure. FY2018+ are covered by the re-parse.
+    ab = fetch_csv(f"{BETANYC}/recovered/schedule_c_absorbed_awards.csv")
+    ab["fiscal_year"] = pd.to_numeric(ab["fiscal_year"], errors="coerce")
+    ab = ab[ab["fiscal_year"].isin(EARLY_YEARS) & (ab["disclosure_confirmed"] == "yes")]
+    ab_df = pd.DataFrame({
+        "fiscal_year": ab["fiscal_year"].astype(int),
+        "section": "body",
+        "stream": "",
+        "category": ab["category"],
+        "initiative": ab["initiative"],
+        "member": ab["member"],
+        "sponsor": None,
+        "delegation": None,
+        "organization": ab["organization"],
+        "ein": ab["ein"],
+        "amount": ab["amount"],
+        "agency": ab["agency"],
+        "purpose": ab["purpose"],
+        "source": "BetaNYC absorbed award recovered from merged row",
+    })
+    return pd.concat([body_df, app_df, ab_df], ignore_index=True)
 
 
 def load_member_lookup():
@@ -256,6 +294,7 @@ def load_member_lookup():
     roster["term_end"] = pd.to_datetime(roster["term_end"]).dt.date
     roster["district"] = pd.to_numeric(roster["district"], errors="coerce")
     roster["district"] = roster["district"].fillna(roster["council_member_id"].map(DISTRICT_OVERRIDES))
+    roster["district"] = roster["office_id"].map(OFFICE_DISTRICT_OVERRIDES).fillna(roster["district"])
     roster = roster[roster["district"].notna()]
 
     def seated(fy):
@@ -273,6 +312,9 @@ def load_member_lookup():
         name = clean_text(name)
         key = (fy, name.lower())
         if key in cache:
+            return cache[key]
+        if key in NAME_OVERRIDES:
+            cache[key] = NAME_OVERRIDES[key]
             return cache[key]
         out = None
         seats = seated(fy)

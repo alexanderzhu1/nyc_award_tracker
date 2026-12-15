@@ -91,15 +91,6 @@ def colors_for(groups, dim):
     return [cmap.get(g, OTHER_COLOR) for g in groups]
 
 
-@st.cache_data(show_spinner=False)
-def low_attribution_years():
-    """Years where Schedule C named a member on under 10% of initiative dollars."""
-    c = load_awards()
-    c = c[c["stream"] == "Citywide Initiative"]
-    share = c.groupby("fiscal_year").apply(lambda x: x.loc[x["district"].notna(), "amount"].sum() / x["amount"].sum())
-    return sorted(int(y) for y, v in share.items() if v < 0.10)
-
-
 def money(x):
     x = float(x)
     if abs(x) >= 1e9:
@@ -189,7 +180,7 @@ def trend_chart(df, dim, years, as_share, chart_type):
     fig.update_layout(
         **LAYOUT, height=520, barmode="stack", bargap=0.25, hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
-        yaxis=dict(title="Share of year's total (%)" if as_share else "Amount allocated",
+        yaxis=dict(title="Share of year's total (%)" if as_share else "Amount awarded",
                    ticksuffix="%" if as_share else "", tickprefix="" if as_share else "$",
                    gridcolor="rgba(128,128,128,0.18)", zeroline=False,
                    range=[0, 100] if as_share and chart_type != "Lines" else None),
@@ -351,18 +342,6 @@ scope = ("Citywide" if geo == "Citywide" else borough if borough
          else f"Council District {district}" + (f" ({district_members().get(district)})" if district in district_members() else ""))
 st.caption(f"{scope} · {len(chosen_streams)} of {len(streams)} funding streams · broken down by {dim_label.lower()}")
 
-weak = [y for y in low_attribution_years() if trend_years[0] <= y <= trend_years[1] or y in (year_a, year_b)]
-if geo != "Citywide" and "Citywide Initiative" in chosen_streams and weak:
-    st.info(
-        "**Compare district and borough totals across years with care.** In "
-        + ", ".join(fy(y) for y in weak)
-        + " the Schedule C did not name a sponsoring member on most citywide-initiative awards, so in those "
-        "years a district's total is mostly its Local, Aging and Youth member items. Some of the "
-        "jump into FY2024 comes from this change in format, not from new money. To compare like with like, "
-        "include only the Local, Aging and Youth Discretionary streams.",
-        icon="ℹ️",
-    )
-
 if view.empty:
     st.warning("No awards match these filters. Try widening the funding streams or the area.")
     st.stop()
@@ -372,9 +351,9 @@ a_tot = view.loc[view.fiscal_year == year_a, "amount"].sum()
 b_tot = view.loc[view.fiscal_year == year_b, "amount"].sum()
 b_rows = view[view.fiscal_year == year_b]
 k1, k2, k3, k4 = st.columns(4)
-k1.metric(f"Allocated in {fy(year_b)}", money(b_tot),
+k1.metric(f"Awarded in {fy(year_b)}", money(b_tot),
           f"{(b_tot - a_tot) / a_tot * 100:+.1f}% vs {fy(year_a)}" if a_tot else None)
-k2.metric(f"Allocated in {fy(year_a)}", money(a_tot))
+k2.metric(f"Awarded in {fy(year_a)}", money(a_tot))
 k3.metric(f"Awards in {fy(year_b)}", f"{len(b_rows):,}")
 k4.metric(f"Organizations funded in {fy(year_b)}", f"{b_rows['organization'].nunique():,}")
 
@@ -537,30 +516,44 @@ with st.expander("About this data and its gaps"):
 funding the Council adopts with each budget), FY2015 to the latest adopted year, as parsed by
 [BetaNYC's New-York-City-Budget project](https://github.com/BetaNYC/New-York-City-Budget):
 the body (citywide initiatives, Speaker's Initiative, Boroughwide Needs) and the three
-appendices (Local, Aging and Youth Discretionary member items).
+appendices (Local, Aging and Youth Discretionary member items). FY2018 onward uses BetaNYC's
+reviewed re-parse of each year's PDF; every year's award count and dollar total match BetaNYC's
+own figures exactly (`audit_dataset.py` checks this).
+
+**Awards, not whole budgets.** The dollars here are awards to named organizations. A Schedule C
+category's printed TOTAL is often larger, because some initiative money goes straight to City
+agencies (for example libraries or CUNY) or is held in reserve, with no award row. So a
+category here can be smaller than the total printed in the PDF, especially before FY2024.
 
 **Districts.** Each award's Council Member is matched to their district using BetaNYC's
 member crosswalk and NYC Open Data's [City Council Members roster](https://data.cityofnewyork.us/d/uvw5-9znb),
 using the member seated when the fiscal year began (July 1). The district is the member's
-seat, not where the organization is located.
+seat, not where the organization is located. A few members are matched by hand where the roster
+is blank or can't decide (for example Justin Brannan, District 43 until 2023 and District 47
+after redistricting; Carl Wilson, District 3 from 2026).
 
 **Known gaps.**
-- FY2015–FY2017 come from an older, partial parse of the Schedule C body; the appendices for
-  those years were recovered from the Council's disclosure workbooks. Totals for those years
-  are lower than the Council's own figures, so be careful reading growth from FY2017 to FY2018.
-- Before FY2024 (except FY2020), the Schedule C named a sponsoring member on only a few
-  citywide-initiative awards. District and borough totals for those years are mostly member
-  items (Local, Aging, Youth Discretionary), so they look smaller than later years.
+- FY2015–FY2017 come from BetaNYC's older parse of the Schedule C body, which BetaNYC has not
+  yet re-checked. The appendices for those years were recovered from the Council's disclosure
+  workbooks, and awards the old parse merged into a neighboring row (BetaNYC's DATA-ANOMALIES
+  §20) are added back where the disclosure confirms them. Totals for those years are still lower
+  than the Council's own figures, so be careful reading growth from FY2017 to FY2018.
+- **Compare district and borough totals across years with care.** Before FY2024 (except
+  FY2020), the Schedule C named a sponsoring member on only a few citywide-initiative awards.
+  District and borough totals for those years are mostly member items (Local, Aging, Youth
+  Discretionary), so they look smaller than later years, and some of the jump into FY2024 comes
+  from this change in format, not from new money. To compare like with like, include only the
+  Local, Aging and Youth Discretionary funding streams.
 - Agency comes from the award row, or, for initiative awards that don't list one, from the
   initiative's agency in BetaNYC's initiative table. Initiatives run by several agencies show as
   "Multiple agencies".
 - Spending area is a grouping of Schedule C categories made for this app; the category itself
   is shown in the award table.
-- A few hundred awards name a member who could not be matched to one district (for example,
-  FY2022 "Diaz", which could be either of two members that year) or several members at once.
+- Some awards are requested by several members at once or by a caucus, so they aren't tied to
+  one district.
 - This is not an official City source. Verify figures against the Council's Schedule C PDFs.
 
 **Refreshing.** Run `python build_dataset.py` to rebuild `data/schedule_c_awards.csv.gz`
-from the latest BetaNYC files.
+from the latest BetaNYC files, then `python audit_dataset.py` to check it.
         """
     )
