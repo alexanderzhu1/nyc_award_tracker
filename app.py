@@ -274,7 +274,7 @@ def fetch_open_data_contracts(org):
 # ------------------------------------------------------------------
 # UI
 # ------------------------------------------------------------------
-st.set_page_config(page_title="NYC Council Schedule C Explorer", page_icon="🏛️", layout="wide")
+st.set_page_config(page_title="Council Budget Explorer", page_icon="🏛️", layout="wide")
 
 with st.spinner("Loading Schedule C awards..."):
     awards = load_awards()
@@ -337,7 +337,7 @@ if org_search.strip():
     cmp_view = cmp_view[cmp_view["organization"].str.contains(org_search.strip(), case=False, regex=False)]
 
 # --- Header ---
-st.title("NYC Council Schedule C Spending Explorer")
+st.title("Council Budget Explorer")
 scope = ("Citywide" if geo == "Citywide" else borough if borough
          else f"Council District {district}" + (f" ({district_members().get(district)})" if district in district_members() else ""))
 st.caption(f"{scope} · {len(chosen_streams)} of {len(streams)} funding streams · broken down by {dim_label.lower()}")
@@ -346,19 +346,8 @@ if view.empty:
     st.warning("No awards match these filters. Try widening the funding streams or the area.")
     st.stop()
 
-# --- KPI row ---
-a_tot = view.loc[view.fiscal_year == year_a, "amount"].sum()
-b_tot = view.loc[view.fiscal_year == year_b, "amount"].sum()
-b_rows = view[view.fiscal_year == year_b]
-k1, k2, k3, k4 = st.columns(4)
-k1.metric(f"Awarded in {fy(year_b)}", money(b_tot),
-          f"{(b_tot - a_tot) / a_tot * 100:+.1f}% vs {fy(year_a)}" if a_tot else None)
-k2.metric(f"Awarded in {fy(year_a)}", money(a_tot))
-k3.metric(f"Awards in {fy(year_b)}", f"{len(b_rows):,}")
-k4.metric(f"Organizations funded in {fy(year_b)}", f"{b_rows['organization'].nunique():,}")
-
 tab_mix, tab_trend, tab_shift, tab_dist, tab_awards = st.tabs(
-    ["Spending mix", "Over time", "What shifted", "Districts", "Awards"])
+    ["Breakdown", "Over time", "Changes", "Districts", "Awards"])
 
 # --- Tab 1: pie charts ---
 with tab_mix:
@@ -372,7 +361,7 @@ with tab_mix:
     shown = order_groups(set(fold(view[view.fiscal_year.isin([year_a, year_b])][dim], dim)), dim)
     st.markdown(legend_html(shown, dim), unsafe_allow_html=True)
 
-    with st.expander(f"Full breakdown table (every {dim_label.lower()}, no grouping)"):
+    with st.expander("Full breakdown table"):
         t = (view[view.fiscal_year.isin([year_a, year_b])]
              .pivot_table(index=dim, columns="fiscal_year", values="amount", aggfunc="sum").fillna(0))
         for y in (year_a, year_b):
@@ -512,33 +501,13 @@ st.divider()
 with st.expander("About this data and its gaps"):
     st.markdown(
         """
-**What's here.** Every expense award in the Council's Schedule C (the list of discretionary
-funding the Council adopts with each budget), FY2015 to the latest adopted year, as parsed by
-[BetaNYC's New-York-City-Budget project](https://github.com/BetaNYC/New-York-City-Budget):
-the body (citywide initiatives, Speaker's Initiative, Boroughwide Needs) and the three
-appendices (Local, Aging and Youth Discretionary member items). FY2018 onward uses BetaNYC's
-reviewed re-parse of each year's PDF; every year's award count and dollar total match BetaNYC's
-own figures exactly (`audit_dataset.py` checks this).
-
-**Awards, not whole budgets.** The dollars here are awards to named organizations. A Schedule C
-category's printed TOTAL is often larger, because some initiative money goes straight to City
-agencies (for example libraries or CUNY) or is held in reserve, with no award row. So a
-category here can be smaller than the total printed in the PDF, especially before FY2024.
-
-**Districts.** Each award's Council Member is matched to their district using BetaNYC's
-member crosswalk and NYC Open Data's [City Council Members roster](https://data.cityofnewyork.us/d/uvw5-9znb),
-using the member seated when the fiscal year began (July 1). The district is the member's
-seat, not where the organization is located. A few members are matched by hand where the roster
-is blank or can't decide (for example Justin Brannan, District 43 until 2023 and District 47
-after redistricting; Carl Wilson, District 3 from 2026).
-
 **Known gaps.**
 - FY2015–FY2017 come from BetaNYC's older parse of the Schedule C body, which BetaNYC has not
   yet re-checked. The appendices for those years were recovered from the Council's disclosure
   workbooks, and awards the old parse merged into a neighboring row (BetaNYC's DATA-ANOMALIES
   §20) are added back where the disclosure confirms them. Totals for those years are still lower
   than the Council's own figures, so be careful reading growth from FY2017 to FY2018.
-- **Compare district and borough totals across years with care.** Before FY2024 (except
+- Compare district and borough totals across years with care. Before FY2024 (except
   FY2020), the Schedule C named a sponsoring member on only a few citywide-initiative awards.
   District and borough totals for those years are mostly member items (Local, Aging, Youth
   Discretionary), so they look smaller than later years, and some of the jump into FY2024 comes
@@ -553,7 +522,5 @@ after redistricting; Carl Wilson, District 3 from 2026).
   one district.
 - This is not an official City source. Verify figures against the Council's Schedule C PDFs.
 
-**Refreshing.** Run `python build_dataset.py` to rebuild `data/schedule_c_awards.csv.gz`
-from the latest BetaNYC files, then `python audit_dataset.py` to check it.
-        """
+"""
     )
