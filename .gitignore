@@ -14,3 +14,4 @@ check_members
 gap_*.csv
 Williams Test
 keep_alive_failure.png
+keep_alive_failure_*

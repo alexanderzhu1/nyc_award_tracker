@@ -1,15 +1,39 @@
 name: Keep Streamlit App Awake
 
+# Opens the app in a real browser every hour (and wakes it if it fell asleep).
+# Streamlit only sleeps an app after ~12 hours without visitors, so even if GitHub
+# delays or skips several runs, the app stays up.
+#
+# If a run fails, it opens a GitHub issue ("Streamlit keep-alive is failing"),
+# which emails the repo owner, and closes it again on the next good run.
+
 on:
   schedule:
-    # Every 2 hours. GitHub may start scheduled runs late when it is busy.
-    - cron: '17 */2 * * *'
-  workflow_dispatch: # Run it by hand from the Actions tab
+    - cron: '7 * * * *'        # hourly, off the top of the hour when GitHub is busiest
+  workflow_dispatch:           # run by hand from the Actions tab
+  push:                        # self-test whenever the keep-alive itself changes
+    branches: [main]
+    paths:
+      - .github/workflows/keep_alive.yml
+      - scripts/keep_alive.py
+
+permissions:
+  contents: read
+  actions: write               # to keep this workflow enabled (see last step)
+  issues: write                # to open / close the failure alert
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+env:
+  APP_URL: https://nycawardtracker.streamlit.app/
+  ALERT_TITLE: Streamlit keep-alive is failing
 
 jobs:
   keep-alive:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -20,17 +44,62 @@ jobs:
           python-version: '3.12'
 
       - name: Install Playwright and Chromium
+        # Retry: a flaky download should not count as the app being down.
         run: |
-          pip install playwright
-          playwright install --with-deps chromium
+          for i in 1 2 3; do
+            pip install playwright && playwright install --with-deps chromium && exit 0
+            echo "Install failed (try $i), retrying in 20s"; sleep 20
+          done
+          exit 1
 
       - name: Visit the app (and wake it if asleep)
-        run: python scripts/keep_alive.py https://nycawardtracker.streamlit.app/
+        id: visit
+        env:
+          KEEP_ALIVE_OUT: ${{ runner.temp }}
+        run: python scripts/keep_alive.py "$APP_URL"
 
-      - name: Upload screenshot if the app did not load
-        if: failure()
+      - name: Upload screenshots if the app did not load
+        if: failure() && steps.visit.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
-          name: keep-alive-failure
-          path: keep_alive_failure.png
+          name: keep-alive-failure-${{ github.run_id }}
+          path: ${{ runner.temp }}/keep_alive_failure_*
           if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Open an alert issue
+        if: failure() && steps.visit.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          n=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$ALERT_TITLE\"" --json number --jq 'length')
+          if [ "$n" = "0" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ALERT_TITLE" --body "The keep-alive could not load $APP_URL after 3 tries.
+
+          Failed run (screenshots attached as an artifact): $RUN_URL
+
+          Open the app yourself to wake it, and check the screenshots for what the page showed. This issue closes itself after the next successful run."
+          else
+            num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$ALERT_TITLE\"" --json number --jq '.[0].number')
+            gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "Still failing: $RUN_URL"
+          fi
+
+      - name: Close the alert issue after a good run
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for num in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$ALERT_TITLE\"" --json number --jq '.[].number'); do
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Keep-alive is working again: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          done
+
+      - name: Keep this workflow from being switched off
+        # GitHub disables scheduled workflows after 60 days with no repository activity.
+        # Calling "enable" through the API on every run keeps it active without dummy
+        # commits (the same approach as the keepalive-workflow action).
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/keep_alive.yml/enable"
