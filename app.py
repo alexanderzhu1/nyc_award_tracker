@@ -30,6 +30,30 @@ OTHER_COLOR = "#a3a3a3"
 UP_COLOR, DOWN_COLOR = "#257de0", "#ec4647"   # diverging poles (own chart, not mixed with the palette)
 MAX_SLICES = len(PALETTE)
 
+OWNER = "Alexander Zhu"
+CONTACT_EMAIL = "alexanderzhu16@gmail.com"
+TERMS_OF_USE = f"""
+This app and its content (the code, design, text, charts, and the way the data has been
+processed, matched and organized) are © 2026 {OWNER}. All rights reserved.
+
+You may view and use the app for personal, non-commercial purposes. You may not, without
+written permission:
+- scrape, crawl or otherwise collect the app's content by automated means;
+- copy, republish, redistribute or sell the app's data, tables, charts or text;
+- reuse the app's code, design or processed dataset in another product or website.
+
+If you cite or quote figures from this app, credit **Council Budget Explorer by {OWNER}** and
+link to the app.
+
+The underlying public records (the NYC Council's Schedule C) and BetaNYC's data remain
+available from their publishers on their own terms; these terms don't restrict them.
+
+The app is provided as is, with no warranty that it is complete or accurate. It is not an
+official City source.
+
+Questions or permission requests: [{CONTACT_EMAIL}](mailto:{CONTACT_EMAIL})
+"""
+
 DIMENSIONS = {
     "Spending area": "spending_area",
     "Schedule C category": "category",
@@ -275,6 +299,9 @@ def fetch_open_data_contracts(org):
 # UI
 # ------------------------------------------------------------------
 st.set_page_config(page_title="Council Budget Explorer", page_icon="🏛️", layout="wide")
+# Tables are for reading only: hide their hover toolbar (which offers "Download as CSV").
+st.markdown("<style>[data-testid='stElementToolbar']{display:none !important;}</style>",
+            unsafe_allow_html=True)
 
 with st.spinner("Loading Schedule C awards..."):
     awards = load_awards()
@@ -317,6 +344,10 @@ with st.sidebar.expander("More filters"):
     agencies = sorted(awards["agency"].unique())
     chosen_agencies = st.multiselect("City agency", agencies, placeholder="All agencies")
     org_search = st.text_input("Organization name contains", placeholder="e.g. YMCA")
+
+st.sidebar.divider()
+with st.sidebar.expander("Terms of use"):
+    st.markdown(TERMS_OF_USE)
 
 # --- Apply filters ---
 view = awards[awards["stream"].isin(chosen_streams)]
@@ -477,8 +508,6 @@ with tab_awards:
             "purpose": "Purpose",
         },
     )
-    st.download_button("Download these awards (CSV)", rec[cols].to_csv(index=False).encode(),
-                       file_name=f"schedule_c_awards_FY{year_a}-FY{year_b}.csv", mime="text/csv")
 
     st.markdown("#### Follow an award to its contract")
     orgs = rec.groupby("organization")["amount"].sum().sort_values(ascending=False)
@@ -524,3 +553,9 @@ with st.expander("About this data and its gaps"):
 
 """
     )
+
+st.caption(
+    f"© 2026 {OWNER}. All rights reserved. · Contact: [{CONTACT_EMAIL}](mailto:{CONTACT_EMAIL}) · "
+    "Use is subject to the Terms of use in the sidebar. · Data: NYC Council Schedule C, via "
+    "[BetaNYC's New-York-City-Budget](https://github.com/BetaNYC/New-York-City-Budget) (MIT License)."
+)
